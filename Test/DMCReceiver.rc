@@ -24,4 +24,4 @@ BLOCK "VarFileInfo"
 }
 }
 
-MAINICON ICON "..\\Res\\DMCast.ico"
+MAINICON ICON "..\\Res\\DMCReceiver.ico"
