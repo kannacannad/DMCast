@@ -14,7 +14,7 @@
 
 ## <span style="color:rgb(41, 114, 244)">运行环境</span>
 
-Windows XP 及以上，<span style="color:rgb(69, 176, 118)">**32 位原生程序**</span>，Windows 7 和 Windows 10/11 都可直接运行。
+Windows XP 及以上，<span style="color:rgb(69, 176, 118)">**32 位程序，32/64 位 Windows 均可运行**</span>，Windows 7 和 Windows 10/11 都可直接运行。
 
 > <span style="color:rgb(222, 60, 54)">**要求发送端和所有接收端处在同一网段，中间不能隔路由器**</span>，因为默认走广播发现，路由器通常不转发这类包。
 
