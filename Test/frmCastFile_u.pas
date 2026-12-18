@@ -441,7 +441,8 @@ begin
 
   { 停止前确认弹窗(Sender=nil 为内部调用，不重复弹） }
   if Assigned(Sender) then
-    if MessageBox(Handle, '确认要停止吗？停止后无法断点续传', '确认停止',
+    if MessageBox(Handle, '确认要停止吗？停止后无法断点续传'#13#10#13#10
+      + '（如果已发送完成，确认结束即可）', '确认停止',
       MB_ICONQUESTION or MB_YESNO or MB_DEFBUTTON2) <> IDYES then
       Exit;
 

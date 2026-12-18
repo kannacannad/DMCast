@@ -919,7 +919,14 @@ begin
   end;                                  // end while
 
   //传输完成信号 来自Slice.Bytes = 0
-  FNego.SendDisconnect;
+  { 正常完成时不能发 DISCONNECT：发送端收到该命令会把本机从成员表里移除，
+    界面显示成掉线（红叉）并累加大量重传计数。
+    这里改为停留片刻让发送端收完最后一片的确认，然后静默退出。
+    非正常结束（异常/停止）才需要发 DISCONNECT 让发送端及时清理。 }
+  if FNego.TransState = tsComplete then
+    Sleep(2000)
+  else
+    FNego.SendDisconnect;
 end;
 
 procedure TReceiver.Terminate;
