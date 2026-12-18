@@ -17,8 +17,6 @@ type
     FPath: string;
     FFifo: Pointer;
 
-    FPosition: Int64;
-    FFilePosition: Int64;
     FCurrentFile: string;
 
     FOnFilePosition: TOnFilePosition;
@@ -34,8 +32,6 @@ type
     destructor Destroy; override;
     procedure Terminate; overload;
 
-    property Position: Int64 read FPosition;
-    property FilePosition: Int64 read FFilePosition;
     property CurrentFile: string read FCurrentFile;
 
     property OnFilePosition: TOnFilePosition read FOnFilePosition write FOnFilePosition;

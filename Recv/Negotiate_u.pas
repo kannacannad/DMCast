@@ -196,10 +196,8 @@ begin
           FCapabilities := ntohs(pMsg^.connectReply.capabilities);
           FConfig.blockSize := ntohl(pMsg^.connectReply.blockSize);
           { 读取发送端下发的保存盘符(C/D/E/F)，#0=不指定。
-            reserved 由发送端按网络字节序(htons)写入，此处必须 ntohs 还原，
-            否则在 x86 小端机子上取到的是高字节 0x00，盘符永远是 #0。 }
-          { 发送端写入的是 SmallInt(Ord('C'))，未做字节序转换，
-            因此这里必须按本机字节序直接取低字节，不能 ntohs。 }
+            发送端写入的是 SmallInt(Ord('C'))，未做字节序转换，
+            因此这里按本机字节序直接取低字节，不能 ntohs。 }
           g_RecvDrive := UpCase(Char(Byte(pMsg^.connectReply.reserved)));
           if not (g_RecvDrive in ['C', 'D', 'E', 'F']) then
             g_RecvDrive := #0;

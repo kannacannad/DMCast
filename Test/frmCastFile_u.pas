@@ -100,6 +100,8 @@ var
   g_TransState      : TTransState;
 
   g_NrOnline        : Integer;
+  { 传输是否已正常完成：完成后的成员移除属于正常收尾，不再标红叉 }
+  g_TransDone       : Boolean = False;
   { 速度统计 }
   g_TransStartTime  : DWORD;
   g_TransPeriodStart: DWORD;
@@ -134,6 +136,7 @@ begin
       end;
     tsTransing:
       begin
+        g_TransDone := False;           { 新一轮传输，重置完成标志 }
         if g_FileReader <> nil then
           g_FileReader.Resume;
 
@@ -148,9 +151,13 @@ begin
       end;
     tsComplete:
       begin
+        g_TransDone := True;            { 之后成员离线按"已完成"处理 }
         frmCastFile.tmrStatsTimer(nil);
         frmCastFile.stat1.Panels[1].Text := '传输完成.';
-        { 本回调在工作线程，弹模态框必须投递到主线程 }
+        { 传输完成后接收端会陆续退出，FParts 里那些被标记离线的条目
+          实际上是"已完成"，红叉容易被误读成传输失败。
+          这里把在线表的图标统一改成无图标并标注已完成，与真掉线区分。
+          本回调在工作线程，界面操作与弹窗都投递到主线程处理。 }
         PostMessage(frmCastFile.Handle, WM_TRANS_DONE, 0, 0);
 {$IFDEF CONSOLE}
         Writeln('Transfer Complete.');
@@ -158,6 +165,7 @@ begin
       end;
     tsExcept:
       begin
+        g_TransDone := False;           { 异常结束，离线仍按掉线显示红叉 }
 {$IFDEF CONSOLE}
         Writeln('Transfer Except!');
 {$ENDIF}
@@ -165,6 +173,7 @@ begin
 
     tsStop:
       begin
+        g_TransDone := False;           { 主动停止，离线仍按掉线显示红叉 }
         PostMessage(frmCastFile.Handle, WM_AUTO_STOP, 0, 0);
 {$IFDEF CONSOLE}
         Writeln('Stop.');
@@ -187,7 +196,6 @@ begin
     Item := frmCastFile.lvClient.Items.Add;
     Item.Caption := IntToStr(index);
     Item.SubItems.Add(inet_ntoa(addr^.sin_addr));
-    { 不再显示 SOCKET 缓冲列 }
   end
   else                                  //Remove
   begin
@@ -195,7 +203,15 @@ begin
     Item := frmCastFile.lvClient.FindCaption(-1, IntToStr(index), False, False, False);
     if Assigned(Item) then
     begin
-      Item.ImageIndex := 1;
+      { 已完成：用蓝色对勾(索引2)代替红叉，与在线(索引0 绿勾)和
+        掉线(索引1 红叉)区分开。
+        判据是 g_TransDone（发送端已把所有片发出并收到确认）。
+        不能用"已发送字节数是否等于文件大小"来判断：那是发送端累计发出的量，
+        多接收端时某一台掉线时该值同样接近总大小，会把它误标成已完成。 }
+      if g_TransDone then
+        Item.ImageIndex := 2
+      else
+        Item.ImageIndex := 1;
       Dec(g_NrOnline);
     end;
   end;
@@ -243,7 +259,7 @@ begin
   if (totalBytes = 0) or (rexmitBlocks < 1) then
     percent := 0
   else
-    percent := rexmitBlocks / (totalBytes div FConfig.blockSize);
+    percent := rexmitBlocks * 100 / (totalBytes div FConfig.blockSize);
 
   //显示状态
   if g_FileSize > 0 then
@@ -407,7 +423,21 @@ procedure TfrmCastFile.OnTransDone(var Msg: TMessage);
 var
   s: string;
   i: Integer;
+  item: TListItem;
 begin
+  { 传输结束时接收端陆续退出，列表里的红叉会被误认为传输失败。
+    这里统一换成蓝色对勾(索引2)，表示已完成。 }
+  for i := 0 to lvClient.Items.Count - 1 do
+  begin
+    item := lvClient.Items[i];
+    if item.ImageIndex = 1 then
+    begin
+      item.ImageIndex := 2;
+      if Pos('（已完成）', item.SubItems[0]) = 0 then
+        item.SubItems[0] := item.SubItems[0] + '（已完成）';
+    end;
+  end;
+
   { 若有文件读取失败被跳过，一并列出，避免用户误以为全部传完 }
   if (g_FileReader <> nil) and (g_FileReader.SkippedFiles.Count > 0) then
   begin
@@ -534,13 +564,45 @@ begin
 end;
 
 procedure TfrmCastFile.FormCreate(Sender: TObject);
+var
+  bmp: TBitmap;
 begin
   pb1.DoubleBuffered := True;
+
+  { 给接收端列表补一个"传输完成"图标（索引 2），蓝底白勾，
+    与在线(索引0 绿球勾)、掉线(索引1 红叉)区分开。
+    运行时绘制并追加，不改动 dfm 里的 ImageList 数据。 }
+  bmp := TBitmap.Create;
+  try
+    bmp.Width := 16;
+    bmp.Height := 16;
+    { 先填成遮罩色，再把圆形区域画成蓝底，得到圆角外观 }
+    bmp.Canvas.Brush.Color := clFuchsia;
+    bmp.Canvas.FillRect(Rect(0, 0, 16, 16));
+
+    bmp.Canvas.Brush.Color := $00C8702E;  { 蓝色底 }
+    bmp.Canvas.Brush.Style := bsSolid;
+    bmp.Canvas.Pen.Color := $00C8702E;
+    bmp.Canvas.Ellipse(-1, -1, 17, 17);
+
+    bmp.Canvas.Pen.Color := clWhite;
+    bmp.Canvas.Pen.Width := 2;
+    bmp.Canvas.MoveTo(3, 8);
+    bmp.Canvas.LineTo(7, 12);
+    bmp.Canvas.LineTo(13, 4);
+    ImageList1.AddMasked(bmp, clFuchsia);
+  finally
+    bmp.Free;
+  end;
+
   GetAllInterface;
   LoadSaveConfig(True);
 
-  { 动态调整片块数默认勾选 }
-  chkAutoSliceSize.Checked := True;
+  { 动态调整片块数默认不勾选。
+    该选项会给配置附加 dmcNotFullDuplex，表示"网络无法边发边确认"，
+    会关闭全双工流水线、退化为每片等一次往返，实测千兆网络下速度减半。
+    仅在无线等丢包较多的环境下才需要开启。 }
+  chkAutoSliceSize.Checked := False;
   { 保留 LoadSaveConfig 恢复的盘符选择，仅在无效时才置 0（不指定）。
     原先强制置0会导致用户选的盘符在启动监听时丢失。 }
   if (cbbDrive.ItemIndex < 0) or (cbbDrive.ItemIndex >= cbbDrive.Items.Count) then

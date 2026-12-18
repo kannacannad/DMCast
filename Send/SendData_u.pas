@@ -62,7 +62,6 @@ type
     FLastGoodBlocks: Integer; { last good block of slice (i.e. last block having not
     * needed retransmission }
 
-    FLastReqack: Integer;               { last req ack sent (debug) }
 {$IFDEF BB_FEATURE_UDPCAST_FEC}
     FFecData: PAnsiChar;
 {$ENDIF}
@@ -254,7 +253,6 @@ begin
   FNeedRxmit := False;
   FLastGoodBlocks := 0;
 
-  FLastReqack := 0;
 {$IFDEF BB_FEATURE_UDPCAST_FEC}
   FFecData := fecData;
 {$ENDIF}

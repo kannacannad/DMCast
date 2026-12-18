@@ -2,7 +2,7 @@ object frmCastFile: TfrmCastFile
   Left = 354
   Top = 136
   Width = 520
-  Height = 470
+  Height = 530
   Caption = 'DMCast V2.0'
   Color = clBtnFace
   Font.Charset = ANSI_CHARSET
@@ -18,7 +18,7 @@ object frmCastFile: TfrmCastFile
   TextHeight = 12
   object stat1: TStatusBar
     Left = 0
-    Top = 344
+    Top = 404
     Width = 651
     Height = 19
     Panels = <
@@ -136,7 +136,7 @@ object frmCastFile: TfrmCastFile
     Left = 326
     Top = 70
     Width = 325
-    Height = 343
+    Height = 403
     Align = alRight
     BevelOuter = bvNone
     ParentBackground = False
@@ -304,7 +304,7 @@ object frmCastFile: TfrmCastFile
       Left = 0
       Top = 108
       Width = 325
-      Height = 240
+      Height = 290
       Align = alClient
       Caption = #35774#32622
       TabOrder = 1
@@ -354,22 +354,22 @@ object frmCastFile: TfrmCastFile
         Width = 160
         Height = 17
         Caption = #21160#24577#35843#25972#29255#22359#25968
-        Checked = True
+        Checked = False
         TabOrder = 3
       end
       object lblDriveHint1: TLabel
         Left = 8
         Top = 124
         Width = 300
-        Height = 30
+        Height = 46
         AutoSize = False
-        Caption = #8220#21160#24577#35843#25972#29255#22359#25968#8221#65292#21246#36873#21518#26681#25454#37325#20256#24773#20917#33258#21160#35843#25972#36830#32493#21457#36865#30340#22359#25968#65292#20197#36866#24212#27874#21160#36739#22823#30340#32593#32476#12290
+        Caption = '「动态调整片块数」，只适合在网线质量极差，或无线网络等严重丢包的情况下勾选；有线网不要勾选，勾选后传输速度大幅下降'
         Transparent = True
         WordWrap = True
       end
       object lblDriveHint2: TLabel
         Left = 8
-        Top = 158
+        Top = 176
         Width = 300
         Height = 30
         AutoSize = False
@@ -379,7 +379,7 @@ object frmCastFile: TfrmCastFile
       end
         object lblDriveHint3: TLabel
           Left = 8
-          Top = 192
+          Top = 212
           Width = 300
           Height = 32
           AutoSize = False
