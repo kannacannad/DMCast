@@ -1,0 +1,29 @@
+# Delphi 编译产物
+*.dcu
+*.exe
+*.dll
+*.map
+*.drc
+*.dsk
+*.local
+*.identcache
+
+# 备份/临时目录
+_v2bak/
+_snapshot_*/
+_clean_bak_*/
+_b0/
+_b1/
+_b2/
+_b3/
+
+# IDE 本地配置
+*.cfg
+
+# 系统
+Thumbs.db
+desktop.ini
+.DS_Store
+
+# 例外：发布包中的可执行文件需要提交
+!Releases/**/*.exe
