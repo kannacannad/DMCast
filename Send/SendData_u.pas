@@ -1139,6 +1139,11 @@ begin
             if (not rexmitSlice.IsReady(i)) then
               if FParts.Remove(i) then
               begin                     //移除接收器
+                { 移出成员表的同时清掉该成员在本片的应答标记。
+                  否则 FAnsweredMap 残留会让 NrAnswered 与 FParts.Count 失配，
+                  下一次 NrAnswered >= FParts.Count 判定提前成立，
+                  导致发送端误以为该片已全部确认并放行，缺少的成员永远补不上。 }
+                rexmitSlice.MarkDisconnect(i);
 {$IFDEF DMC_MSG_ON}
                 OutLog2(llMsg, 'Dropping client #' + IntToStr(i) + ' because of timeout');
 {$ENDIF}
