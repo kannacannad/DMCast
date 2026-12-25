@@ -15,6 +15,7 @@ uses
   Func_u in '..\Public\Func_u.pas',
   SockLib_u in '..\Public\SockLib_u.pas',
   Console_u in '..\Public\Console_u.pas',
+  TraceLog_u in '..\Public\TraceLog_u.pas',
   Route_u in '..\Include\Route_u.pas',
   MyClasses in '..\Include\MyClasses.pas',
   FuncLib in '..\Include\FuncLib.pas',
@@ -54,6 +55,7 @@ begin
 end;
 
 begin
+  TraceOpen('发送端');
   try
     Application.Initialize;
     Application.Title := 'DMCast';
@@ -64,5 +66,6 @@ begin
       MessageBox(0, PChar(FriendlyError(E.Message)), '文件多播',
         MB_ICONERROR or MB_OK);
   end;
+  TraceClose;
 end.
 

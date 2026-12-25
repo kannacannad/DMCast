@@ -638,14 +638,35 @@ begin
   Result := sendto(FSocket, msg, len, 0, FCtrlAddr, SizeOf(TSockAddrIn));
 end;
 
+{$IFDEF EN_LOG}
+{$DEFINE DMC_SOCKOPT_LOG}
+{$ENDIF}
+{$IFDEF DMC_TRACE}
+{$DEFINE DMC_SOCKOPT_LOG}
+{$ENDIF}
+
 procedure TUDPSocket.SetRecvBufSize(size: Integer);
+var
+  ret               : Integer;
 begin
-  setsockopt(FSocket, SOL_SOCKET, SO_RCVBUF, @size, SizeOf(size));
+  ret := setsockopt(FSocket, SOL_SOCKET, SO_RCVBUF, @size, SizeOf(size));
+{$IFDEF DMC_SOCKOPT_LOG}
+  if ret < 0 then
+    OutLog2(llWarn, Format('setsockopt(SO_RCVBUF) failed: size=%d error=%d',
+      [size, WSAGetLastError]));
+{$ENDIF}
 end;
 
 procedure TUDPSocket.SetSendBufSize(size: Integer);
+var
+  ret               : Integer;
 begin
-  setsockopt(FSocket, SOL_SOCKET, SO_SNDBUF, @size, SizeOf(size));
+  ret := setsockopt(FSocket, SOL_SOCKET, SO_SNDBUF, @size, SizeOf(size));
+{$IFDEF DMC_SOCKOPT_LOG}
+  if ret < 0 then
+    OutLog2(llWarn, Format('setsockopt(SO_SNDBUF) failed: size=%d error=%d',
+      [size, WSAGetLastError]));
+{$ENDIF}
 end;
 
 class function TUDPSocket.IsMCastAddress(addr: PSockAddrIn): Boolean;

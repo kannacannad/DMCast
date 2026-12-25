@@ -67,7 +67,7 @@ type
     //控制(暂停/继续)
     procedure WaitForCtrl();
     procedure TransferCtrl(transCtrl: TTransmitCtrl);
-    { v2.0: 广播"保存到哪个盘"，接收端传输态收到后立即更新 }
+    { v2.1: 广播"保存到哪个盘"，接收端传输态收到后立即更新 }
     procedure BroadcastDrive;
 
     //Hello

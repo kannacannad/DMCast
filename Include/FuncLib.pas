@@ -16,7 +16,7 @@ function DiffTickCount(tOld, tNew: DWORD): DWORD;
 function inet_ntoa(inaddr: TInAddr): string;
 function MSecondToTimeStr(ms: DWORD): string;
 function GetFileSize(fileName: PAnsiChar): Int64;
-{ v2.0 修复H1：超长路径(>MAX_PATH 260)存在性判断，\\?\ 前缀绕过长度限制 }
+{ v2.1 修复H1：超长路径(>MAX_PATH 260)存在性判断，\\?\ 前缀绕过长度限制 }
 function PathExists(const APath: string): Boolean;
 procedure OutDebug(const s: string);
 
@@ -71,7 +71,7 @@ begin
   end;
 end;
 
-{ v2.0 修复H1：先常规判断；失败且为绝对路径时，用 \\?\ 前缀再试 }
+{ v2.1 修复H1：先常规判断；失败且为绝对路径时，用 \\?\ 前缀再试 }
 function PathExists(const APath: string): Boolean;
 var
   p: string;

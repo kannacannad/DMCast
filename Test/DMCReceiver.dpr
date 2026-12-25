@@ -15,6 +15,7 @@ uses
   Protoc_u in '..\Public\Protoc_u.pas',
   SockLib_u in '..\Public\SockLib_u.pas',
   Console_u in '..\Public\Console_u.pas',
+  TraceLog_u in '..\Public\TraceLog_u.pas',
   MyClasses in '..\Include\MyClasses.pas',
   FuncLib in '..\Include\FuncLib.pas',
   HouLog_u in '..\Include\HouLog_u.pas',
@@ -27,21 +28,23 @@ var
   s, exeDir: string;
 
 begin
+  TraceOpen('接收端');
   Write(MY_CRLF_LINE);
-  Writeln('文件多播(接收端) v2.0');
+  Writeln('DMCast(接收端) v2.1');
 
-  { v2.0: 不再要求用户输入；默认保存到 exe 同目录的 接收文件\ 子目录。
+  { v2.1: 不再要求用户输入；默认保存到 exe 同目录的 接收文件\ 子目录。
     保存目录可由 SetRecvSaveDir 接口设置（发送端后续统一下发）。 }
   exeDir := ExtractFilePath(ParamStr(0));
   s := exeDir + '接收文件';
 
   SetRecvSaveDir(s);
 
-  { v2.0 启动横幅 }
+  { v2.1 启动横幅 }
   System.Writeln('本机IP：' + GetLocalIP);
   System.Writeln('发送端IP：待连接');
   System.Writeln('等待连接发送端...');
   System.Writeln('保存目录：' + s);
 
   RunReceiver(s);
+  TraceClose;
 end.

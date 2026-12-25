@@ -9,7 +9,7 @@ interface
 uses
   Windows, Sysutils, MyClasses, WinSock, Func_u,
   Config_u, Protoc_u, Fifo_u, SockLib_u,
-  Negotiate_u, Produconsum_u, HouLog_u;
+  Negotiate_u, Produconsum_u, HouLog_u, TraceLog_u;
 
 const
   NR_SLICES         = 4;
@@ -184,7 +184,7 @@ type
     FNego: TNegotiate;
     FConfig: PRecvConfig;
     FUSocket: TUDPReceiverSocket;
-    FNeedReconnect: Boolean;            { v2.0: 空闲态需重连（断线或收到新HELLO） }
+    FNeedReconnect: Boolean;            { v2.1: 空闲态需重连（断线或收到新HELLO） }
   protected
     function ProcessReqAck(readySet: PByteArray; sliceNo, bytes, rxmit: Integer): Integer;
   public
@@ -194,7 +194,7 @@ type
 
     procedure Execute;                  //override;    //循环发送和处理客户端反馈消息
     procedure Terminate;
-    function NeedReconnect: Boolean;    { v2.0: Execute 返回后是否应重连 }
+    function NeedReconnect: Boolean;    { v2.1: Execute 返回后是否应重连 }
   end;
 
 implementation
@@ -461,6 +461,10 @@ begin
   Result := FBytes;
 
   Inc(PInt64(@FNego.StatsTotalBytes)^, FBytes);
+{$IFDEF DMC_TRACE}
+  TraceFmt('RECV slice=%d bytes=%d total=%d',
+    [FSliceNo, FBytes, PInt64(@FNego.StatsTotalBytes)^]);
+{$ENDIF}
 
   // signal data received (END信号数据)
   if FBytes = 0 then
@@ -483,7 +487,7 @@ begin
   ok.opCode := htons(Word(CMD_OK));
   ok.reserved := 0;
   ok.sliceNo := htonl(sliceNo);
-  Result := USocket.SendCtrlMsg(ok, SizeOf(ok));
+  Result := USocket.SendCtrlMsgTo(ok, SizeOf(ok), @USocket.CtrlAddr);
 end;
 
 function TSlice.SendRetransmit(rxmit: Integer): Integer;
@@ -496,7 +500,7 @@ begin
   FRetransmit.reserved := 0;
   FRetransmit.sliceNo := htonl(FSliceNo);
   FRetransmit.rxmit := htonl(rxmit);
-  Result := FUSocket.SendCtrlMsg(FRetransmit, SizeOf(FRetransmit));
+  Result := FUSocket.SendCtrlMsgTo(FRetransmit, SizeOf(FRetransmit), @FUSocket.CtrlAddr);
 end;
 
 procedure TSlice.FakeComplete();
@@ -801,12 +805,15 @@ begin
       Result := TSlice.SendOk(FUSocket, Slice.SliceNo)
     else
       Result := Slice.SendRetransmit(rxmit);
+{$IFDEF DMC_TRACE}
+  TraceFmt('REQRXMIT slice=%d rxmit=%d', [sliceNo, rxmit]);
+{$ENDIF}
   end;
 end;
 
 procedure TReceiver.Execute;
 const
-  { v2.0: 空闲态(tsNego)断线检测——发送端每 1s 重发 HELLO；
+  { v2.1: 空闲态(tsNego)断线检测——发送端每 1s 重发 HELLO；
     连续 5s 无任何包判发送端消失。仅空闲态探测，传输态零开销。 }
   IDLE_PROBE_SEC = 1.0;
   IDLE_MAX_SEC   = 5;
@@ -828,7 +835,7 @@ begin
 
   while FNego.TransState in [tsTransing, tsNego] do
   begin
-    { v2.0: 仅空闲态探活；一旦进入传输态(tsTransing)完全走原逻辑 }
+    { v2.1: 仅空闲态探活；一旦进入传输态(tsTransing)完全走原逻辑 }
     if FNego.TransState = tsNego then
     begin
       selResult := FUSocket.SelectSocks(@FUSocket.Socket, 1, IDLE_PROBE_SEC, True);

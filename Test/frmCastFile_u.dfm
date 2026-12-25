@@ -3,7 +3,7 @@ object frmCastFile: TfrmCastFile
   Top = 136
   Width = 520
   Height = 530
-  Caption = 'DMCast V2.0'
+  Caption = 'DMCast V2.1'
   Color = clBtnFace
   Font.Charset = ANSI_CHARSET
   Font.Color = clWindowText

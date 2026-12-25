@@ -195,7 +195,7 @@ var
   FileWriter        : TFileWriter;
   saveDir           : string;
 begin
-  // v2.0: 保存目录以接口 SetRecvSaveDir 设置的值为准（命令行已写入）
+  // v2.1: 保存目录以接口 SetRecvSaveDir 设置的值为准（命令行已写入）
   saveDir := FileName;
   if g_SaveDir <> '' then
     saveDir := g_SaveDir;

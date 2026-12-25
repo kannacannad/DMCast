@@ -7,7 +7,7 @@ uses
   Windows, Sysutils, MyClasses, WinSock, Func_u,
   Config_u, Protoc_u, Negotiate_u, Fifo_u,
   Participants_u, Produconsum_u, SockLib_u,
-  HouLog_u;
+  HouLog_u, TraceLog_u;
 
 const
   //性能参数
@@ -1051,6 +1051,10 @@ begin
       if (rexmitSlice <> nil)
         and (rexmitSlice.NrReady >= FParts.Count) then
       begin                             // rexmitSlice片确认完毕，释放
+{$IFDEF DMC_TRACE}
+        TraceFmt('ACK slice=%d bytes=%d waitAvg=%dus nrWaited=%d',
+          [rexmitSlice.SliceNo, rexmitSlice.Bytes, waitAvg, nrWaited]);
+{$ENDIF}
         FDp.AckSlice(rexmitSlice);
         rexmitSlice := nil;
       end;
@@ -1063,16 +1067,18 @@ begin
         rexmitSlice.Reqack();
       end;
 
-      if FRc.FIncomingPC.GetProducedAmount > 0 then
-      begin                             // 处理客户反馈消息
+      // 一次排空已到达的反馈消息（组播下 100 台可能同时回送 ACK/NACK）
+      while FRc.FIncomingPC.GetProducedAmount > 0 do
         FRc.HandleNextMessage(xmitSlice, rexmitSlice);
-        Continue;
-      end;
 
       if (rexmitSlice <> nil) then
       begin
         if (rexmitSlice.NeedRxmit) then
         begin                           // 重传
+{$IFDEF DMC_TRACE}
+          TraceFmt('RXMIT slice=%d rxmitId=%d',
+            [rexmitSlice.SliceNo, rexmitSlice.RxmitId]);
+{$ENDIF}
           FDp.NrContSlice := 0;         // 连续片数清0
           rexmitSlice.Send(True);
         end
@@ -1106,23 +1112,26 @@ begin
 
     // 等待反馈消息,直到超时
     tickStart := GetTickCountUSec();
-    if (rexmitSlice.RxmitId > 10) then
-      waitTime := waitAvg div 1000 + 500 // 最少0.5秒
-    else
-      waitTime := waitAvg div 1000;
+    waitTime := waitAvg div 1000;
+    if waitTime < 1 then
+      waitTime := 1;
 
 {$IFDEF DMC_DEBUG_ON}
     OutLog2(llDebug, Format('waitTime: %d ms', [waitTime]));
 {$ENDIF}
     if FRc.IncomingPC.ConsumeAnyWithTimeout(waitTime) > 0 then
     begin                               // 有反馈消息
-      // 根据性能更新等待时间(等待过程中有反馈消息，等待时间会增加)
+      // 仅按真实等待耗时做滑动平均，并钳制在 2~30ms，避免棘轮式单调上爬
       tickDiff := DiffTickCount(tickStart, GetTickCountUSec());
-      if (nrWaited > 0) then
-        Inc(tickDiff, waitAvg);
-
-      Inc(waitAvg, 9);
       waitAvg := Trunc(0.9 * waitAvg + 0.1 * tickDiff);
+      if waitAvg < 2000 then
+        waitAvg := 2000
+      else if waitAvg > 30000 then
+        waitAvg := 30000;
+{$IFDEF DMC_TRACE}
+      TraceFmt('WAIT tickDiff=%d waitAvg=%d nrWaited=%d',
+        [tickDiff, waitAvg, nrWaited]);
+{$ENDIF}
 
       nrWaited := 0;
       Continue;
@@ -1144,6 +1153,10 @@ begin
                   下一次 NrAnswered >= FParts.Count 判定提前成立，
                   导致发送端误以为该片已全部确认并放行，缺少的成员永远补不上。 }
                 rexmitSlice.MarkDisconnect(i);
+{$IFDEF DMC_TRACE}
+                TraceFmt('DROP client#%d slice=%d rxmitId=%d remain=%d',
+                  [i, rexmitSlice.SliceNo, rexmitSlice.RxmitId, FParts.Count - 1]);
+{$ENDIF}
 {$IFDEF DMC_MSG_ON}
                 OutLog2(llMsg, 'Dropping client #' + IntToStr(i) + ' because of timeout');
 {$ENDIF}

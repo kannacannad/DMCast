@@ -17,7 +17,7 @@ type
     FPath: string;
     FFifo: Pointer;
     FDbgCount: Integer;                 { 已处理文件计数，用于限制刷屏频率 }
-    { v2.0 H2：致命错误时红字警告并保持窗口常驻，不 Halt 强关进程 }
+    { v2.1 H2：致命错误时红字警告并保持窗口常驻，不 Halt 强关进程 }
     procedure WarnAndStay(const s: string);
   protected
     procedure Execute; override;
@@ -230,7 +230,7 @@ begin
             SysUtils.DeleteFile(sFile);
           except
           end;
-          { v2.0 H2：不再 Halt(1) 强关接收端进程；红字警告 + 窗口常驻。
+          { v2.1 H2：不再 Halt(1) 强关接收端进程；红字警告 + 窗口常驻。
             WarnAndStay 内部会挂起直到 Terminated，故无需 Exit（finally 内也不允许 Exit）。 }
           WarnAndStay('警告，文件大小不符！' + IntToStr(savedPos) + '/' + IntToStr(fileSize) + '，接收已停止。');
         end
