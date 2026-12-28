@@ -4,7 +4,8 @@ interface
 
 uses
   Windows, Messages, SysUtils, MyClasses, WinSock,
-  FuncLib, Config_u, Protoc_u, SockLib_u, HouLog_u, fileWriter_u;
+  FuncLib, Config_u, Protoc_u, SockLib_u, HouLog_u, fileWriter_u,
+  Fifo_u, TraceLog_u;
 
 const
   MY_CRLF_LINE      = '┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈'#13#10;
@@ -139,6 +140,11 @@ begin
 
   g_LastPosBytes := totalBytes;
   g_TransPeriodStart := GetTickCount;
+{$IFDEF DMC_TRACE}
+  if (g_Fifo <> nil) then
+    TraceFmt('FIFO DataPC [%s] | FreeMemPC [%s]',
+      [TFifo(g_Fifo).DataPC.DumpState(), TFifo(g_Fifo).FreeMemPC.DumpState()]);
+{$ENDIF}
 end;
 
 function ConsoleCtrlHandler(dwSignal: DWORD): BOOL; stdcall;
@@ -152,9 +158,8 @@ begin
       begin
         if g_Nego <> nil then
         begin
-          DMCDataReaded(g_Fifo, 0);
-          DMCNegoDestroy(g_Nego);
-          g_Nego := nil;
+          DMCDataReaded(g_Fifo, 0);   // 唤醒阻塞在 DataPC/FreeMemPC 的 FileWriter 与 MakeSlice，保持原样
+          SetEvent(g_WaitTimer);      // 交 RunReceiver 按安全顺序收尾：FileWriter.WaitFor → DMCNegoWaitEnded → DMCNegoDestroy → FileWriter.Free
         end;
       end;
   end;
@@ -195,7 +200,7 @@ var
   FileWriter        : TFileWriter;
   saveDir           : string;
 begin
-  // v2.1: 保存目录以接口 SetRecvSaveDir 设置的值为准（命令行已写入）
+  // v2.2: 保存目录以接口 SetRecvSaveDir 设置的值为准（命令行已写入）
   saveDir := FileName;
   if g_SaveDir <> '' then
     saveDir := g_SaveDir;
@@ -236,8 +241,7 @@ begin
     FileWriter.WaitFor;                   //等待缓冲写入完成
 
     SetConsoleCtrlHandler(@ConsoleCtrlHandler, False);
-    DMCNegoWaitEnded(g_Nego);
-    DMCNegoDestroy(g_Nego);
+    DMCNegoDestroy(g_Nego);             // 内部先 Terminate 关闭 socket，再 Free 等待线程退出
     g_Nego := nil;
     FileWriter.Free;
   until not g_NeedRestart;                { 断线则重建全新会话继续等待 }

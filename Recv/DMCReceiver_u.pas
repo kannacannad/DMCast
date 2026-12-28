@@ -13,7 +13,7 @@ type
     FNego: TNegotiate;
     FDp: TDataPool;
     FReceiver: TReceiver;
-    FConfig: TRecvConfig;               { v2.1: 保存配置，断线重建会话用 }
+    FConfig: TRecvConfig;               { v2.2: 保存配置，断线重建会话用 }
     FOnTransStateChange: TOnTransStateChange;
   protected
     procedure Execute; override;
@@ -26,7 +26,7 @@ type
     property Nego: TNegotiate read FNego;
   end;
 
-  { v2.1: 断线后请求 RunReceiver 完整重建会话（等价重启进程） }
+  { v2.2: 断线后请求 RunReceiver 完整重建会话（等价重启进程） }
 var
   g_NeedRestart: Boolean = False;
 
@@ -113,6 +113,13 @@ function DMCDataReadWait(lpFifo: Pointer; var dwBytes: DWORD): Pointer;
 var
   pos, bytes        : Integer;
 begin
+  if (lpFifo = nil) or (TFifo(lpFifo).DataPC = nil)
+    or (TFifo(lpFifo).FreeMemPC = nil) then
+  begin
+    dwBytes := 0;
+    Result := nil;
+    Exit;
+  end;
   pos := TFifo(lpFifo).DataPC.GetConsumerPosition;
   bytes := TFifo(lpFifo).DataPC.ConsumeContiguousMinAmount(dwBytes);
   if (bytes > (pos + bytes) mod DISK_BLOCK_SIZE) then
@@ -127,6 +134,12 @@ end;
 
 function DMCDataReaded(lpFifo: Pointer; dwBytes: DWORD): Boolean;
 begin
+  if (lpFifo = nil) or (TFifo(lpFifo).DataPC = nil)
+    or (TFifo(lpFifo).FreeMemPC = nil) then
+  begin
+    Result := False;
+    Exit;
+  end;
   if (dwBytes > 0) then
   begin
     TFifo(lpFifo).DataPC.Consumed(dwBytes);
@@ -172,7 +185,7 @@ end;
 
 constructor TReceiverThread.Create;
 begin
-  { v2.1: 保存配置和回调，供断线后重建全新会话使用 }
+  { v2.2: 保存配置和回调，供断线后重建全新会话使用 }
   FConfig := config^;
   FOnTransStateChange := OnTransStateChange;
 
@@ -200,7 +213,7 @@ end;
 procedure TReceiverThread.Execute;
 begin
   try
-    { v2.1：会话级循环——传输完成后退出；空闲态断线则【重建全新会话】，
+    { v2.2：会话级循环——传输完成后退出；空闲态断线则【重建全新会话】，
       等同于刚启动接收端：全新 socket 广播寻找发送端。
       注意：传输态(tsTransing)的断线不在本层处理，完全走原逻辑，
       不影响组播/多播传输效率与文件完整性。 }

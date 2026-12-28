@@ -9,7 +9,7 @@ interface
 uses
   Windows, Sysutils, MyClasses, WinSock, Func_u,
   Config_u, Protoc_u, Fifo_u, SockLib_u,
-  Negotiate_u, Produconsum_u, HouLog_u, TraceLog_u;
+  Negotiate_u, Produconsum_u, HouLog_u, TraceLog_u, fileWriter_u;
 
 const
   NR_SLICES         = 4;
@@ -123,8 +123,8 @@ type
     procedure Init(Nego: TNegotiate; Fifo: TFifo);
     procedure Close;
 
-    function MakeSlice(sliceNo: Integer): TSlice; //准备数据片
-    function FindSlice(sliceNo: Integer): TSlice;
+    function MakeSlice(sliceNo, bytes: Integer): TSlice; //准备数据片
+    function FindSlice(sliceNo, bytes: Integer): TSlice;
   public
     property NextBlock: Pointer read FNextBlock;
     property CurrentSlice: TSlice read FCurrentSlice write FCurrentSlice;
@@ -184,7 +184,7 @@ type
     FNego: TNegotiate;
     FConfig: PRecvConfig;
     FUSocket: TUDPReceiverSocket;
-    FNeedReconnect: Boolean;            { v2.1: 空闲态需重连（断线或收到新HELLO） }
+    FNeedReconnect: Boolean;            { v2.2: 空闲态需重连（断线或收到新HELLO） }
   protected
     function ProcessReqAck(readySet: PByteArray; sliceNo, bytes, rxmit: Integer): Integer;
   public
@@ -194,7 +194,7 @@ type
 
     procedure Execute;                  //override;    //循环发送和处理客户端反馈消息
     procedure Terminate;
-    function NeedReconnect: Boolean;    { v2.1: Execute 返回后是否应重连 }
+    function NeedReconnect: Boolean;    { v2.2: Execute 返回后是否应重连 }
   end;
 
 implementation
@@ -558,6 +558,7 @@ procedure TDataPool.Init;
 var
   i                 : Integer;
 begin
+  g_RecvFatal := False;                 { 新会话复位写盘致命标志 }
   FFifo := Fifo;
   FNego := Nego;
   FConfig := @Nego.Config;
@@ -569,7 +570,7 @@ begin
     FSlices[i] := TSlice.Create(i, FNego, Fifo, Self);
 
   if FNego.DmcMode <> DMC_STREAM then
-    MakeSlice(0);                       //准备 CurrentSlice
+    MakeSlice(0, FConfig^.blockSize * MAX_SLICE_SIZE); //准备 CurrentSlice
 
   FNextBlock := Fifo.GetDataBuffer(0);
 
@@ -596,9 +597,12 @@ begin
 {$ENDIF}
 end;
 
-function TDataPool.MakeSlice(sliceNo: Integer): TSlice;
+function TDataPool.MakeSlice(sliceNo, bytes: Integer): TSlice;
 var
   pos               : Integer;
+{$IFDEF DMC_TRACE}
+  fifoTick          : DWORD;
+{$ENDIF}
 begin
   pos := FFreeSlicesPC.GetConsumerPosition();
   if FFreeSlicesPC.Consume(1) = 0 then
@@ -610,12 +614,22 @@ begin
   Result := FSlices[pos];
   assert(Result.State = SLICE_FREE);
 
-  // wait for free data memory
-  FFifo.FreeMemPC.Consume(FConfig^.blockSize * MAX_SLICE_SIZE);
+  // wait for free data memory（按实际片大小预留，与 CheckBytes 的 Consumed(bytes) 对齐）
+  if bytes = 0 then
+    bytes := FConfig^.blockSize * MAX_SLICE_SIZE;
+{$IFDEF DMC_TRACE}
+  fifoTick := GetTickCount;
+{$ENDIF}
+  FFifo.FreeMemPC.Consume(bytes);
+{$IFDEF DMC_TRACE}
+  if DiffTickCount(fifoTick, GetTickCount) > 500 then
+    TraceFmt('FIFO_BLOCKED %dms need=%d slice=%d',
+      [DiffTickCount(fifoTick, GetTickCount), bytes, sliceNo]);
+{$ENDIF}
   Result.Init(sliceNo, FFifo.FreeMemPC.GetConsumerPosition());
 end;
 
-function TDataPool.FindSlice(sliceNo: Integer): TSlice;
+function TDataPool.FindSlice(sliceNo, bytes: Integer): TSlice;
 var
   pos               : Integer;
   Slice             : TSlice;
@@ -624,7 +638,7 @@ begin
   if FCurrentSlice = nil then
   begin
     // Streaming mode?
-    Result := MakeSlice(sliceNo);
+    Result := MakeSlice(sliceNo, bytes);
     Exit;
   end;
 
@@ -665,7 +679,7 @@ begin
     while (sliceNo > FReceivedSliceNo + 2)
       or (sliceNo <> FCurrentSlice.SliceNo + 1) do
     begin
-      Slice := FindSlice(FReceivedSliceNo + 1);
+      Slice := FindSlice(FReceivedSliceNo + 1, bytes);
       if LongBool(FNego.DmcMode and (DMC_ASYNC or DMC_FEC)) then //IgnoreLostData
       begin
         assert(Slice <> nil);
@@ -683,12 +697,15 @@ begin
         //          PrintMissedBlockMap(clst, slice);
         //{$ENDIF}
         //有数据丢失，终止传输
+{$IFDEF DMC_TRACE}
+        TraceFmt('SLICE_GAP slice=%d last=%d', [sliceNo, FReceivedSliceNo]);
+{$ENDIF}
         FNego.TransState := tsExcept;
         Exit;
       end;
     end;
     //新片
-    Result := MakeSlice(sliceNo);
+    Result := MakeSlice(sliceNo, bytes);
   end;
 end;
 
@@ -790,7 +807,7 @@ begin
     Exit;
   end;
 
-  Slice := FDp.FindSlice(sliceNo);
+  Slice := FDp.FindSlice(sliceNo, bytes);
   if Slice = nil then
   begin
     // an old slice = > send ok
@@ -813,7 +830,7 @@ end;
 
 procedure TReceiver.Execute;
 const
-  { v2.1: 空闲态(tsNego)断线检测——发送端每 1s 重发 HELLO；
+  { v2.2: 空闲态(tsNego)断线检测——发送端每 1s 重发 HELLO；
     连续 5s 无任何包判发送端消失。仅空闲态探测，传输态零开销。 }
   IDLE_PROBE_SEC = 1.0;
   IDLE_MAX_SEC   = 5;
@@ -835,7 +852,7 @@ begin
 
   while FNego.TransState in [tsTransing, tsNego] do
   begin
-    { v2.1: 仅空闲态探活；一旦进入传输态(tsTransing)完全走原逻辑 }
+    { v2.2: 仅空闲态探活；一旦进入传输态(tsTransing)完全走原逻辑 }
     if FNego.TransState = tsNego then
     begin
       selResult := FUSocket.SelectSocks(@FUSocket.Socket, 1, IDLE_PROBE_SEC, True);
@@ -861,6 +878,16 @@ begin
     else                                //StreamMode First Slice  or  FEC
       msg.data.base := FDp.NextBlock;
 
+    if g_RecvFatal then
+    begin
+{$IFDEF DMC_TRACE}
+      TraceFmt('RECV_FATAL sending CMD_DISCONNECT', []);
+{$ENDIF}
+      FNego.TransState := tsExcept;
+      FNego.SendDisconnect;
+      Break;
+    end;
+
     len := FUSocket.RecvDataMsg(msg);
 
     if len < 0 then
@@ -879,7 +906,8 @@ begin
           if FNego.TransState <> tsTransing then //接收到第一块数据
             FNego.TransState := tsTransing;
 
-          Slice := FDp.FindSlice(ntohl(dataMsg.dataBlock.sliceNo));
+          Slice := FDp.FindSlice(ntohl(dataMsg.dataBlock.sliceNo),
+            ntohl(dataMsg.dataBlock.bytes));
           if Slice <> nil then
             if Slice.ProcessDataBlock(msg.data.base,
               ntohs(dataMsg.dataBlock.blockNo),
@@ -924,6 +952,9 @@ begin
 {$ENDIF}
     end;
   end;                                  // end while
+{$IFDEF DMC_TRACE}
+  TraceFmt('RECV_EXIT state=%d fatal=%d', [Ord(FNego.TransState), Ord(g_RecvFatal)]);
+{$ENDIF}
 
   //传输完成信号 来自Slice.Bytes = 0
   { 正常完成时不能发 DISCONNECT：发送端收到该命令会把本机从成员表里移除，

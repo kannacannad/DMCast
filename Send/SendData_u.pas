@@ -175,7 +175,7 @@ type
     procedure Terminate; overload;
 
     //处理反馈消息队列中的消息
-    procedure HandleNextMessage(xmitSlice, rexmitSlice: TSlice);
+    function HandleNextMessage(xmitSlice, rexmitSlice: TSlice): Integer;
   protected
     procedure Execute; override;        //循环接收客户端反馈消息（但不处理）
   public
@@ -894,7 +894,7 @@ begin
   WaitFor;
 end;
 
-procedure TRChannel.HandleNextMessage(xmitSlice, rexmitSlice: TSlice);
+function TRChannel.HandleNextMessage(xmitSlice, rexmitSlice: TSlice): Integer;
 var
   pos, clNo         : Integer;
   msg               : PCtrlMsg;
@@ -921,6 +921,9 @@ begin
         if rexmitSlice <> nil then
           rexmitSlice.MarkDisconnect(clNo);
         FParts.Remove(clNo);
+{$IFDEF DMC_TRACE}
+        TraceFmt('RECV_DISCONNECT client#%d', [clNo]);
+{$ENDIF}
       end;
 
     CMD_RETRANSMIT:
@@ -940,6 +943,7 @@ begin
   end;
   FIncomingPC.Consumed(1);
   FFreeSpacePC.Produce(1);
+  Result := clNo;
 end;
 
 procedure TRChannel.Execute;
@@ -1008,17 +1012,29 @@ end;
 procedure TSender.Execute;
 var
   i                 : Integer;
+  clNo              : Integer;
+  clientSilentRounds: array[0..MAX_CLIENTS - 1] of Integer;
+  clientLastTick    : array[0..MAX_CLIENTS - 1] of DWORD;
   atEnd             : Boolean;
-  nrWaited          : Integer;
+{$IFDEF DMC_TRACE}
+  nrWaited          : Integer;          //仅供 WAIT/ACK 诊断日志使用
+{$ENDIF}
   tickStart, tickDiff: DWORD;           //等待反馈计时
   waitAvg, waitTime : DWORD;
 
   xmitSlice, rexmitSlice: TSlice;
   abortedByDrop     : Boolean;          { 全部接收端掉线 → 异常结束，非正常完成 }
 begin
+  for i := 0 to MAX_CLIENTS - 1 do
+  begin
+    clientSilentRounds[i] := 0;
+    clientLastTick[i] := GetTickCount;
+  end;
   abortedByDrop := False;
   atEnd := False;
+{$IFDEF DMC_TRACE}
   nrWaited := 0;
+{$ENDIF}
   waitAvg := 10 * 1000;                 // 上次等待的平均数(初始0.01s，之后计算)
 
   xmitSlice := nil;                     // Slice第一次被传输
@@ -1044,6 +1060,12 @@ begin
     begin
       if FParts.Count < 1 then          // 没有成员
       begin
+{$IFDEF DMC_TRACE}
+        if rexmitSlice <> nil then
+          TraceFmt('ABORT_BY_DROP count=0 slice=%d', [rexmitSlice.SliceNo])
+        else
+          TraceFmt('ABORT_BY_DROP count=0 slice=%d', [0]);
+{$ENDIF}
         abortedByDrop := True;          { 全部掉线：应报异常，不弹"完成" }
         Break;
       end;
@@ -1069,7 +1091,14 @@ begin
 
       // 一次排空已到达的反馈消息（组播下 100 台可能同时回送 ACK/NACK）
       while FRc.FIncomingPC.GetProducedAmount > 0 do
-        FRc.HandleNextMessage(xmitSlice, rexmitSlice);
+      begin
+        clNo := FRc.HandleNextMessage(xmitSlice, rexmitSlice);
+        if (clNo >= 0) and (clNo < MAX_CLIENTS) then
+        begin
+          clientSilentRounds[clNo] := 0;
+          clientLastTick[clNo] := GetTickCount;
+        end;
+      end;
 
       if (rexmitSlice <> nil) then
       begin
@@ -1121,11 +1150,11 @@ begin
 {$ENDIF}
     if FRc.IncomingPC.ConsumeAnyWithTimeout(waitTime) > 0 then
     begin                               // 有反馈消息
-      // 仅按真实等待耗时做滑动平均，并钳制在 2~30ms，避免棘轮式单调上爬
+      // 仅按真实等待耗时做滑动平均，并钳制在 10~30ms，避免棘轮式单调上爬
       tickDiff := DiffTickCount(tickStart, GetTickCountUSec());
       waitAvg := Trunc(0.9 * waitAvg + 0.1 * tickDiff);
-      if waitAvg < 2000 then
-        waitAvg := 2000
+      if waitAvg < 10000 then
+        waitAvg := 10000
       else if waitAvg > 30000 then
         waitAvg := 30000;
 {$IFDEF DMC_TRACE}
@@ -1133,19 +1162,26 @@ begin
         [tickDiff, waitAvg, nrWaited]);
 {$ENDIF}
 
+{$IFDEF DMC_TRACE}
       nrWaited := 0;
+{$ENDIF}
       Continue;
     end
     else
     begin                               // 检测是否超时，否则再请求确认
       if (rexmitSlice <> nil) then
       begin
+{$IFDEF DMC_TRACE}
         Inc(nrWaited);
-        if (rexmitSlice.RxmitId >= FConfig^.retriesUntilDrop) then
-        begin                           //数据片超时
-          for i := 0 to MAX_CLIENTS - 1 do
+{$ENDIF}
+        for i := 0 to MAX_CLIENTS - 1 do
+        begin
+          if FParts.IsValid(i) and (not rexmitSlice.IsReady(i)) then
           begin
-            if (not rexmitSlice.IsReady(i)) then
+            Inc(clientSilentRounds[i]);
+            if (clientSilentRounds[i] >= FConfig^.retriesUntilDrop)
+              and (DiffTickCount(clientLastTick[i], GetTickCount) >= 5000) then
+            begin
               if FParts.Remove(i) then
               begin                     //移除接收器
                 { 移出成员表的同时清掉该成员在本片的应答标记。
@@ -1161,10 +1197,12 @@ begin
                 OutLog2(llMsg, 'Dropping client #' + IntToStr(i) + ' because of timeout');
 {$ENDIF}
               end;
-          end;
-        end
-        else
-          rexmitSlice.Reqack();         // 重发 Reqack
+            end;
+          end
+          else
+            clientSilentRounds[i] := 0;
+        end;
+        rexmitSlice.Reqack();           // 重发 Reqack
       end
       else
       begin                             //rexmitSlice = nil ？奇怪！^_^!

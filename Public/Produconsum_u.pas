@@ -23,7 +23,7 @@ type
     FEvent: THandle;
     FName: PAnsiChar;
   protected
-    procedure WakeConsumer();
+    procedure WakeConsumerLocked();     { 调用方须已持有 FLock }
     function _ConsumeAny(minAmount, waitTime: UINT): Integer; //阻塞
   public
     constructor Create(size: UINT; const name: PAnsiChar);
@@ -41,6 +41,7 @@ type
     function GetConsumerPosition(): UINT; //获取消耗者当前位置(由Consumed移动)
     function GetSize(): UINT;
     function GetProducedAmount(): Integer; //获取目前可被消耗的数据总量，不阻塞
+    function DumpState(): string;   // 诊断只读，不修改任何状态
   end;
 
 implementation
@@ -70,52 +71,58 @@ end;
 
 procedure TProduceConsum.MarkEnd;
 begin
-  FAtEnd := True;
-  WakeConsumer();
+  EnterCriticalSection(FLock);
+  try
+    FAtEnd := True;
+    WakeConsumerLocked();
+  finally
+    LeaveCriticalSection(FLock);
+  end;
 end;
 
 procedure TProduceConsum.Produce(amount: UINT);
 var
   produced, consumed: UINT;
 begin
-  produced := FProduced;
-  consumed := FConsumed;
+  EnterCriticalSection(FLock);
+  try
+    produced := FProduced;
+    consumed := FConsumed;
 
-  { * sanity checks:
-    * 1. should not produce more than size
-    * 2. do not pass consumed + size
-    * }
-  if (amount > FSize) then
-  begin
-    raise Exception.CreateFmt('Buffer overflow in produce %s: %d > %d '#10,
-      [FName, amount, FSize]);
-    Exit;
-  end;
+    { * sanity checks:
+      * 1. should not produce more than size
+      * 2. do not pass consumed + size
+      * }
+    if (amount > FSize) then
+    begin
+      raise Exception.CreateFmt('Buffer overflow in produce %s: %d > %d '#10,
+        [FName, amount, FSize]);
+      Exit;
+    end;
 
-  Inc(produced, amount);
-  if (produced >= FDoubSize) then
-    Dec(produced, FDoubSize);
+    Inc(produced, amount);
+    if (produced >= FDoubSize) then
+      Dec(produced, FDoubSize);
 
-  if (produced > consumed + FSize) or
-    ((produced < consumed) and (produced > consumed - FSize)) then
-  begin
-    raise Exception.CreateFmt('Buffer overflow in produce [%s]: %d > %d[%d]'#10,
-      [FName, produced, consumed, FSize]);
-    Exit;
-  end;
+    if (produced > consumed + FSize) or
+      ((produced < consumed) and (produced > consumed - FSize)) then
+    begin
+      raise Exception.CreateFmt('Buffer overflow in produce [%s]: %d > %d[%d]'#10,
+        [FName, produced, consumed, FSize]);
+      Exit;
+    end;
 
-  FProduced := produced;
-  WakeConsumer();
-end;
-
-procedure TProduceConsum.WakeConsumer;
-begin
-  if FConsumerIsWaiting then
-  begin
-    EnterCriticalSection(FLock);
-    SetEvent(FEvent);
+    FProduced := produced;
+    WakeConsumerLocked();
+  finally
     LeaveCriticalSection(FLock);
   end;
+end;
+
+procedure TProduceConsum.WakeConsumerLocked;
+begin
+  if FConsumerIsWaiting then
+    SetEvent(FEvent);
 end;
 
 function TProduceConsum._ConsumeAny(minAmount, waitTime: UINT): Integer;
@@ -123,40 +130,39 @@ var
   r                 : Integer;
   amount            : UINT;
 begin
+  EnterCriticalSection(FLock);
+  try
+    amount := 0;
     FConsumerIsWaiting := True;
-    amount := GetProducedAmount();
-    if (amount >= minAmount) or FAtEnd then
+    while not FAtEnd do
     begin
-      FConsumerIsWaiting := False;
-      Result := amount;
-    end
-    else
-    begin
-      EnterCriticalSection(FLock);
-      while (not FAtEnd) do
+      amount := GetProducedAmount();
+      if amount >= minAmount then
+      begin
+        FConsumerIsWaiting := False;
+        Result := amount;
+        Exit;
+      end;
+      ResetEvent(FEvent);
+      LeaveCriticalSection(FLock);
+      try
+        r := WaitForSingleObject(FEvent, waitTime);
+      finally
+        EnterCriticalSection(FLock);
+      end;
+      if r = WAIT_TIMEOUT then
       begin
         amount := GetProducedAmount();
-        if (amount < minAmount) then    //等待达到最底线
-        begin
-            ResetEvent(FEvent);
-            LeaveCriticalSection(FLock);
-
-            r := WaitForSingleObject(FEvent, waitTime);
-            EnterCriticalSection(FLock);
-
-            if (r = WAIT_TIMEOUT) then
-            begin
-              amount := GetProducedAmount();
-              Break;
-            end;
-        end
-        else
-          Break;
-      end;                              //end while
-      LeaveCriticalSection(FLock);
-      FConsumerIsWaiting := False;
-      Result := amount;
+        Break;
+      end;
     end;
+    if FAtEnd then
+      amount := GetProducedAmount();
+    FConsumerIsWaiting := False;
+    Result := amount;
+  finally
+    LeaveCriticalSection(FLock);
+  end;
 end;
 
 function TProduceConsum.Consume(amount: UINT): Integer;
@@ -193,13 +199,18 @@ function TProduceConsum.Consumed(amount: UINT): Integer;
 var
   consumed          : UINT;
 begin
-  consumed := FConsumed;
-  if (consumed >= FDoubSize - amount) then
-    Inc(consumed, amount - FDoubSize)
-  else
-    Inc(consumed, amount);
+  EnterCriticalSection(FLock);
+  try
+    consumed := FConsumed;
+    if (consumed >= FDoubSize - amount) then
+      Inc(consumed, amount - FDoubSize)
+    else
+      Inc(consumed, amount);
 
-  FConsumed := consumed;
+    FConsumed := consumed;
+  finally
+    LeaveCriticalSection(FLock);
+  end;
   Result := amount;
 end;
 
@@ -224,6 +235,12 @@ end;
 function TProduceConsum.GetSize: UINT;
 begin
   Result := FSize;
+end;
+
+function TProduceConsum.DumpState(): string;
+begin
+  Result := Format('avail=%d prod=%d cons=%d atEnd=%d waiting=%d',
+    [GetProducedAmount(), FProduced, FConsumed, Ord(FAtEnd), Ord(FConsumerIsWaiting)]);
 end;
 
 end.

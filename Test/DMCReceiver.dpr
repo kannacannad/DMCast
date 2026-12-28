@@ -30,16 +30,16 @@ var
 begin
   TraceOpen('接收端');
   Write(MY_CRLF_LINE);
-  Writeln('DMCast(接收端) v2.1');
+  Writeln('DMCast(接收端) v2.2');
 
-  { v2.1: 不再要求用户输入；默认保存到 exe 同目录的 接收文件\ 子目录。
+  { v2.2: 不再要求用户输入；默认保存到 exe 同目录的 接收文件\ 子目录。
     保存目录可由 SetRecvSaveDir 接口设置（发送端后续统一下发）。 }
   exeDir := ExtractFilePath(ParamStr(0));
   s := exeDir + '接收文件';
 
   SetRecvSaveDir(s);
 
-  { v2.1 启动横幅 }
+  { v2.2 启动横幅 }
   System.Writeln('本机IP：' + GetLocalIP);
   System.Writeln('发送端IP：待连接');
   System.Writeln('等待连接发送端...');

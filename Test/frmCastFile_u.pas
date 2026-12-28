@@ -102,6 +102,8 @@ var
   g_NrOnline        : Integer;
   { 传输是否已正常完成：完成后的成员移除属于正常收尾，不再标红叉 }
   g_TransDone       : Boolean = False;
+  { 传输是否异常结束：由 tsExcept 置位，供 OnAutoStop 与正常完成后的 tsStop 区分 }
+  g_TransExcept     : Boolean = False;
   { 速度统计 }
   g_TransStartTime  : DWORD;
   g_TransPeriodStart: DWORD;
@@ -137,6 +139,7 @@ begin
     tsTransing:
       begin
         g_TransDone := False;           { 新一轮传输，重置完成标志 }
+        g_TransExcept := False;         { 新一轮传输，清除上轮异常标志 }
         if g_FileReader <> nil then
           g_FileReader.Resume;
 
@@ -166,6 +169,8 @@ begin
     tsExcept:
       begin
         g_TransDone := False;           { 异常结束，离线仍按掉线显示红叉 }
+        g_TransExcept := True;
+        frmCastFile.tmrStats.Enabled := False;
 {$IFDEF CONSOLE}
         Writeln('Transfer Except!');
 {$ENDIF}
@@ -416,6 +421,20 @@ begin
     完成全部清理并重新监听；此处若再走一遍 btnStopClick，会与新会话的 tsStop
     互相触发，形成无限循环（实测 5 秒内重复 100+ 次，表现为界面卡死）。
     故此处只更新界面状态，不再触发停止流程。 }
+  g_TransExcept := False;               { 用户停止/重连前清理异常标志，避免残留误弹 }
+  if FStopping then
+    Exit;
+  { 异常结束：TSenderThread.Execute 的 finally 会把 tsExcept 覆盖成 tsStop，
+    因此这里靠 g_TransExcept 区分「异常结束」与「正常完成后的 tsStop」。
+    弹窗后无确认地调用 btnStopClick(nil) 清理会话、终止 reader 并重建监听。 }
+  if g_TransExcept then
+  begin
+    g_TransExcept := False;
+    MessageBox(Handle, '传输异常结束：接收端掉线或长时间无响应，未完成的接收端请单独补发。',
+      '文件多播', MB_ICONWARNING or MB_OK);
+    btnStopClick(nil);
+    Exit;
+  end;
   btnStop.Enabled := Assigned(FNego);
 end;
 
